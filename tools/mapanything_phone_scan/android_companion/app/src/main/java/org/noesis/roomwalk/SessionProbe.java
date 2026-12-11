@@ -35,7 +35,7 @@ public final class SessionProbe {
     private static final int MAX_QUERIES = 28;
     private static final long ELAPSED_BUDGET_MS = 25_000;
     private static final int MAX_REPORT_BYTES = 32 * 1024;
-    private static final int REQUESTED_BITRATE = 128_000_000;
+    private static final int REQUESTED_BITRATE = CaptureProfile.BITRATE;
     // The public SDK exposes standard IDs only; the Camera HAL metadata defines this boundary.
     private static final long VENDOR_START = 0x10000L;
     private static final long DEFAULT = CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES_DEFAULT;
@@ -50,7 +50,8 @@ public final class SessionProbe {
         if (!camera.optString("id").equals(report.optString("camera_id"))
                 || report.optInt("requested_width") != CaptureEngine.WIDTH
                 || report.optInt("requested_height") != CaptureEngine.HEIGHT
-                || report.optInt("requested_fps") != CaptureEngine.FPS) return -1;
+                || report.optInt("requested_fps") != CaptureEngine.FPS
+                || !CaptureProfile.ID.equals(report.optString("capture_profile","legacy-8k30"))) return -1;
         JSONObject preview = report.optJSONObject("preview_surface");
         if (preview == null || preview.optInt("width") != camera.optInt("preview_width")
                 || preview.optInt("height") != camera.optInt("preview_height")) return -1;
@@ -79,7 +80,7 @@ public final class SessionProbe {
                 "android_api_level", Build.VERSION.SDK_INT, "diagnostic_only", true,
                 "recording_enabled_by_query", false, "report_truncated", false,
                 "requested_width", CaptureEngine.WIDTH, "requested_height", CaptureEngine.HEIGHT,
-                "requested_fps", CaptureEngine.FPS,
+                "requested_fps", CaptureEngine.FPS, "capture_profile", CaptureProfile.ID,
                 "timestamp_base", "SENSOR", "timestamp_base_value", OutputConfiguration.TIMESTAMP_BASE_SENSOR,
                 "readout_timestamp_enabled", false, "session_type", "REGULAR",
                 "request_template", "RECORD", "request_template_value", CameraDevice.TEMPLATE_RECORD,
@@ -291,6 +292,7 @@ public final class SessionProbe {
         CaptureRequest.Builder request = setup.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
         applyRequestSettings(request, characteristics, result);
         FocusSettings.apply(request,characteristics,cameraId,focus);
+        if(CaptureProfile.MACHINE && focus==null) new MachineQuality().initial(request,characteristics);
         put(result,"focus_control",FocusSettings.metadata(focus));
         return request.build();
     }

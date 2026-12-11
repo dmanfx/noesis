@@ -491,6 +491,10 @@ class PhoneScanSettings:
         phone_capture_mode = os.environ.get("NOESIS_PHONE_SCAN_CALIBRATED_CAPTURE_MODE", "unbound").strip()
         if phone_capture_mode not in {"unbound", "uploaded_video", "browser", "native_sensor_bundle"}:
             raise ValueError("NOESIS_PHONE_SCAN_CALIBRATED_CAPTURE_MODE is not a supported capture mode")
+        frame_profile = os.environ.get("NOESIS_PHONE_SCAN_FRAME_PROFILE", "legacy").strip().lower()
+        if frame_profile not in {"legacy", "machine-dense"}:
+            raise ValueError("Unsupported NOESIS_PHONE_SCAN_FRAME_PROFILE")
+        dense = frame_profile == "machine-dense"
         return cls(
             storage_root=storage_root,
             static_root=APP_ROOT / "static",
@@ -502,27 +506,27 @@ class PhoneScanSettings:
             ),
             frame=FramePreparationSettings(
                 candidate_fps=_env_float(
-                    "NOESIS_PHONE_SCAN_CANDIDATE_FPS", 4.0, minimum=0.5
+                    "NOESIS_PHONE_SCAN_CANDIDATE_FPS", 10.0 if dense else 4.0, minimum=0.5
                 ),
                 max_candidate_frames=_env_int(
-                    "NOESIS_PHONE_SCAN_MAX_CANDIDATE_FRAMES", 1200, minimum=8
+                    "NOESIS_PHONE_SCAN_MAX_CANDIDATE_FRAMES", 3600 if dense else 1200, minimum=8
                 ),
                 max_selected_frames=_env_int(
-                    "NOESIS_PHONE_SCAN_MAX_SELECTED_FRAMES", 256, minimum=8
+                    "NOESIS_PHONE_SCAN_MAX_SELECTED_FRAMES", 384 if dense else 256, minimum=8
                 ),
                 candidate_edge_px=_env_int(
-                    "NOESIS_PHONE_SCAN_CANDIDATE_EDGE_PX", 1280, minimum=518
+                    "NOESIS_PHONE_SCAN_CANDIDATE_EDGE_PX", 1920 if dense else 1280, minimum=518
                 ),
                 feature_edge_px=_env_int(
-                    "NOESIS_PHONE_SCAN_FEATURE_EDGE_PX", 640, minimum=320
+                    "NOESIS_PHONE_SCAN_FEATURE_EDGE_PX", 960 if dense else 640, minimum=320
                 ),
                 min_keyframe_interval_s=_env_float(
-                    "NOESIS_PHONE_SCAN_MIN_KEYFRAME_INTERVAL_S", 0.40, minimum=0.10
+                    "NOESIS_PHONE_SCAN_MIN_KEYFRAME_INTERVAL_S", 0.25 if dense else 0.40, minimum=0.10
                 ),
                 max_keyframe_interval_s=_env_float(
-                    "NOESIS_PHONE_SCAN_MAX_KEYFRAME_INTERVAL_S", 1.25, minimum=0.30
+                    "NOESIS_PHONE_SCAN_MAX_KEYFRAME_INTERVAL_S", 0.85 if dense else 1.25, minimum=0.30
                 ),
-                max_edge_px=_env_int("NOESIS_PHONE_SCAN_MAX_EDGE_PX", 1920, minimum=518),
+                max_edge_px=_env_int("NOESIS_PHONE_SCAN_MAX_EDGE_PX", 2560 if dense else 1920, minimum=518),
                 phone_camera_calibration=phone_profile,
                 phone_camera_capture_mode=phone_capture_mode,
             ),

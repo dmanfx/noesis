@@ -108,7 +108,7 @@ public final class SessionProbe {
                 JSONObject row = cameras.optJSONObject(i);
                 if (row == null || row.optInt("lens_facing", -1) != CameraCharacteristics.LENS_FACING_BACK) continue;
                 if (row.optBoolean("supported8k", false)) {
-                    put(result, "reason", "The standard recording path already advertises 8K/30; extra mode queries are unnecessary");
+                    put(result, "reason", "The standard recording path already advertises "+CaptureProfile.label()+"; extra mode queries are unnecessary");
                     return result;
                 }
                 JSONObject encoder = row.optJSONObject("encoder");
@@ -191,7 +191,7 @@ public final class SessionProbe {
                     || capabilities.getVideoCapabilities() == null
                     || !capabilities.getVideoCapabilities().areSizeAndRateSupported(
                             CaptureEngine.WIDTH, CaptureEngine.HEIGHT, CaptureEngine.FPS))
-                throw new IllegalStateException("The selected encoder no longer advertises an 8K/30 input surface");
+                throw new IllegalStateException("The selected encoder no longer advertises a "+CaptureProfile.label()+" input surface");
             int bitrate = capabilities.getVideoCapabilities().getBitrateRange().clamp(REQUESTED_BITRATE);
             put(result, "encoder_surface", object("name", codecName, "mime", mime,
                     "width", CaptureEngine.WIDTH, "height", CaptureEngine.HEIGHT, "fps", CaptureEngine.FPS,

@@ -23,6 +23,8 @@ def main() -> None:
     parser.add_argument('--ca-certificate', type=Path)
     parser.add_argument('--three-root', type=Path, help='Installed Three.js used by the shared RoomWalk viewer')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--capture-profile', choices=('legacy-8k30', 'machine-8k30', 'machine-4k30', 'machine-4k60'), default='legacy-8k30',
+                        help='Explicit experimental recording profile; no automatic fallback')
     args = parser.parse_args()
     if not args.sdk or not args.java_home:
         parser.error('Set --sdk / ANDROID_HOME and --java-home / JAVA_HOME')
@@ -71,7 +73,25 @@ def main() -> None:
         subprocess.run([str(c) for c in cmd], check=True, env=env)
     run(tools/'aapt2','compile','--dir',build/'res','-o',build/'resources.zip')
     run(tools/'aapt2','link','-o',build/'unsigned.apk','-I',android,'--manifest',source/'AndroidManifest.xml','-A',build/'assets','--java',build/'generated',build/'resources.zip')
-    sources = sorted((source/'java').rglob('*.java')) + sorted((build/'generated').rglob('*.java'))
+    # Compile an explicit profile into the APK; keep checked-in defaults and
+    # ordinary Java tests unchanged. Experimental APKs are not release builds.
+    profile_path = source / 'java/org/noesis/roomwalk/CaptureProfile.java'
+    if args.capture_profile != 'legacy-8k30':
+        w, h, fps, bitrate = {
+            'machine-8k30': (7680, 4320, 30, 128_000_000),
+            'machine-4k30': (3840, 2160, 30, 48_000_000),
+            'machine-4k60': (3840, 2160, 60, 80_000_000),
+        }[args.capture_profile]
+        profile = profile_path.read_text(encoding='utf-8')
+        profile = profile.replace('"legacy-8k30"', '"' + args.capture_profile + '"')
+        profile = profile.replace('WIDTH = 7680, HEIGHT = 4320, FPS = 30, BITRATE = 128_000_000',
+                                  f'WIDTH = {w}, HEIGHT = {h}, FPS = {fps}, BITRATE = {bitrate}')
+        profile = profile.replace('MACHINE = false', 'MACHINE = true')
+        generated = build / 'generated/org/noesis/roomwalk/CaptureProfile.java'
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        generated.write_text(profile, encoding='utf-8')
+    sources = sorted(p for p in (source/'java').rglob('*.java')
+                     if args.capture_profile == 'legacy-8k30' or p != profile_path) + sorted((build/'generated').rglob('*.java'))
     run(args.java_home/'bin/javac','-source','8','-target','8','-Xlint:-options','-classpath',android,'-d',build/'classes',*sources)
     classes = sorted((build/'classes').rglob('*.class'))
     run(tools/'d8','--release','--min-api','29','--lib',android,'--output',build/'dex',*classes)
@@ -85,6 +105,6 @@ def main() -> None:
     digest=hashlib.sha256(args.output.read_bytes()).hexdigest()
     args.output.with_suffix('.apk.sha256').write_text(digest+'  '+args.output.name+'\n')
     manifest = ET.parse(source/'AndroidManifest.xml').getroot()
-    print(json.dumps({'apk':str(args.output),'bytes':args.output.stat().st_size,'sha256':digest,'package':manifest.attrib['package'],'version':manifest.attrib['{http://schemas.android.com/apk/res/android}versionName']},indent=2))
+    print(json.dumps({'apk':str(args.output),'bytes':args.output.stat().st_size,'sha256':digest,'package':manifest.attrib['package'],'capture_profile':args.capture_profile,'version':manifest.attrib['{http://schemas.android.com/apk/res/android}versionName']},indent=2))
 
 if __name__ == '__main__': main()

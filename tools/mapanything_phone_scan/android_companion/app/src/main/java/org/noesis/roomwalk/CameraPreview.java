@@ -181,6 +181,7 @@ public final class CameraPreview {
         if (Build.VERSION.SDK_INT >= 33) {
             Range<Integer> templateFps = request.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE);
             SessionProbe.applyRequestSettings(request, session.characteristics, new JSONObject());
+            if(CaptureProfile.MACHINE) MachineQuality.preferPhotoAf(request,session.characteristics);
             Range<Integer> fixed30 = new Range<>(CaptureEngine.FPS, CaptureEngine.FPS);
             Range<Integer>[] advertisedFps = session.characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
             boolean fixed30Available = false;

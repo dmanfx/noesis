@@ -46,6 +46,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
     private long machineLastHapticMs;
     private android.widget.ProgressBar machineQualityBar;
     private TextView machinePreviewDetail;
+    private android.widget.CheckBox machineHaptics;
     private boolean imuActive,imuPreparing,focusBusy;
     private JSONObject imuTelemetry;
     private long imuPreparationDeadline,imuPreparationMinutes;
@@ -289,10 +290,10 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
     private boolean fullWalkAvailable(JSONObject c){return c!=null&&(c.optBoolean("supported8k")||CapturePreflight.qualifiesWalk(c,standardTestUseCase(c),calibrationCapture()));}
     private boolean calibrationCapture(){return "camera".equals(captureMode)||"imu".equals(captureMode);}
     private String cameraDescription(JSONObject c){
-        if(c.optBoolean("supported8k"))return "Rear camera "+c.optString("id")+" reports an 8K hardware recording path. Run the timing test to check actual recording.";
-        if(fullWalkAvailable(c))return "This camera passed a saved 8K/30 timing test with the same recording configuration. Record walk is ready. Phone video and raw motion are retained together.";
-        if(standardTestUseCase(c)>=0)return "The driver accepts this camera's standard 8K/30 configuration. Run the 10-second test, then upload the saved capture for video and timing checks. Full walks remain disabled for this newly found mode.";
-        return c.optString("reason","8K recording is unavailable for this camera.");
+        if(c.optBoolean("supported8k"))return "Rear camera "+c.optString("id")+" reports a "+CaptureProfile.label()+" hardware recording path. Run the timing test to check actual recording.";
+        if(fullWalkAvailable(c))return "This camera passed a saved "+CaptureProfile.label()+" timing test with the same recording configuration. Record walk is ready. Phone video and raw motion are retained together.";
+        if(standardTestUseCase(c)>=0)return "The driver accepts this camera's standard "+CaptureProfile.label()+" configuration. Run the 10-second test, then upload the saved capture for video and timing checks. Full walks remain disabled for this newly found mode.";
+        return c.optString("reason",CaptureProfile.label()+" recording is unavailable for this camera.");
     }
     private void updateButtons(){
         JSONObject c=selectedCamera();boolean homeReady=!active&&!imuActive&&!imuPreparing&&!busy&&captureDialog==null&&!pendingCaptureViewer;
@@ -372,6 +373,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
             machineQualityBar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             machineQualityBar.setMax(100);rail.addView(machineQualityBar,new LinearLayout.LayoutParams(-1,dp(8)));
             machinePreviewDetail=text("Waiting for live evidence",11,Color.LTGRAY);rail.addView(machinePreviewDetail);
+            machineHaptics=new android.widget.CheckBox(this);machineHaptics.setText("Haptic alerts");machineHaptics.setTextColor(Color.LTGRAY);machineHaptics.setChecked(false);rail.addView(machineHaptics);
         }
         rail.addView(new View(this),new LinearLayout.LayoutParams(1,0,1));
         focusButton=viewerButton(hasFocusLock()?"Unlock focus":"Lock focus",Color.rgb(49,68,68),()->changeFocus());focusButton.setVisibility(calibrationCapture()?View.VISIBLE:View.GONE);rail.addView(focusButton);
@@ -445,7 +447,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
         if(dialog==null||captureDialog!=dialog)return;
         captureDialog=null;previewReady=false;viewerStarting=false;viewerClosing=false;
         dialog.dismiss();if(previewSurface!=null){previewSurface.release();previewSurface=null;}
-        machineQualityBar=null;machinePreviewDetail=null;preview=null;previewBox=null;captureGuide=null;captureGuidance=null;focusButton=null;focusBusy=false;testButton=null;recordButton=null;recordPrerequisite=null;captureChecksButton=null;previewRetryButton=null;stopButton=null;captureBackButton=null;captureStatus=null;captureStats=null;
+        machineQualityBar=null;machinePreviewDetail=null;machineHaptics=null;preview=null;previewBox=null;captureGuide=null;captureGuidance=null;focusButton=null;focusBusy=false;testButton=null;recordButton=null;recordPrerequisite=null;captureChecksButton=null;previewRetryButton=null;stopButton=null;captureBackButton=null;captureStatus=null;captureStats=null;
         if(!destroyed){setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);updateButtons();}
     }
     @Override public void onConfigurationChanged(Configuration configuration){
@@ -458,16 +460,16 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
         busy=true;status.setText("Checking native cameras and encoders…");updateButtons();
         worker.execute(()->{try{
             JSONObject report=engine.probe();
-            ui.post(()->{if(!destroyed)status.setText("Checking exact 8K sessions with the camera driver…");});
+            ui.post(()->{if(!destroyed)status.setText("Checking exact "+CaptureProfile.label()+" sessions with the camera driver…");});
             JSONObject sessionQueries=SessionProbe.run(this,report);report.put("session_queries",sessionQueries);
             if(sessionQueries.optInt("query_count")>0)report.put("advertised_capabilities_only",false);
             File dir=new File(captureRoot(),"phone-check-"+System.currentTimeMillis());dir.mkdirs();File f=new File(dir,"capabilities.json");BundleTools.writeJson(f,report);
             ui.post(()->{if(destroyed)return;capabilityReport=report;cameras=report.optJSONArray("cameras");if(cameras==null)cameras=new JSONArray();
                 ArrayList<String> labels=new ArrayList<>();int select=0;boolean found=false;
-                for(int i=0;i<cameras.length();i++){JSONObject c=cameras.optJSONObject(i);boolean testReady=standardTestUseCase(c)>=0;labels.add(c.optString("label","Camera "+c.optString("id"))+ (fullWalkAvailable(c)?" — 8K ready":testReady?" — 8K test ready":" — mode needs diagnosis"));if(!found&&(fullWalkAvailable(c)||testReady)){select=i;found=true;}}
+                for(int i=0;i<cameras.length();i++){JSONObject c=cameras.optJSONObject(i);boolean testReady=standardTestUseCase(c)>=0;labels.add(c.optString("label","Camera "+c.optString("id"))+ (fullWalkAvailable(c)?" — "+CaptureProfile.label()+" ready":testReady?" — "+CaptureProfile.label()+" test ready":" — mode needs diagnosis"));if(!found&&(fullWalkAvailable(c)||testReady)){select=i;found=true;}}
                 camera.setSize(labels.size());if(!labels.isEmpty())camera.setSelection(select);
                 phoneReport=f;artifact=f;captureDir=dir;saved.setText("Latest phone report selected. Upload it for camera-mode diagnosis. Recordings remain in Saved captures.");
-                status.setText(fullWalkAvailable(selectedCamera())?"Phone check complete — ready to record":found?"Phone check complete — run the short test":"8K camera-mode check complete");
+                status.setText(fullWalkAvailable(selectedCamera())?"Phone check complete — ready to record":found?"Phone check complete — run the short test":CaptureProfile.label()+" camera-mode check complete");
                 JSONObject selected=selectedCamera();detail.setText(selected==null?report.optString("error","No camera entries returned."):cameraDescription(selected));
                 busy=false;fitPreview();updateButtons();checkConnection();
             });
@@ -606,8 +608,8 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
         machinePreviewDetail.setTextColor(bad?Color.rgb(255,200,112):unknown?Color.LTGRAY:Color.rgb(130,230,183));
         machineBadWindows=bad?machineBadWindows+1:0;
         long now=android.os.SystemClock.elapsedRealtime();
-        if(machineBadWindows>=2&&now-machineLastHapticMs>=3000){
-            machinePreviewDetail.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        if(machineHaptics!=null&&machineHaptics.isChecked()&&machineBadWindows>=2&&now-machineLastHapticMs>=3000){
+            machinePreviewDetail.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             machineLastHapticMs=now;
         }
     }

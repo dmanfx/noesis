@@ -25,12 +25,35 @@ public final class WalkModeInstrumentation extends Instrumentation {
             checkSavedMetadata();
             checkFocusSemanticBinding();
             checkModeSpecificTimingProof();
+            checkMachineQuality();
             result.putString("stream", "Walk mode instrumentation: " + checks + " checks passed\n");
             finish(-1, result);
         } catch (Throwable error) {
             result.putString("stream", "FAILED: " + android.util.Log.getStackTraceString(error));
             finish(1, result);
         }
+    }
+
+    private void checkMachineQuality() throws Exception {
+        require(MachineQuality.targetExposure(0.02,false)==8_000_000L,"Stationary scene permits longer shutter");
+        require(MachineQuality.targetExposure(1.0,false)==1_000_000L,"Fast rotation requests shorter shutter");
+        require(MachineQuality.targetExposure(0.4,false)==2_000_000L,"Intermediate angular velocity quantizes exposure");
+        require(MachineQuality.targetExposure(Double.NaN,false)==4_000_000L,"Invalid gyro is not a motion measurement");
+        MachineQuality quality=new MachineQuality();
+        require(quality.snapshot(1).isNull("metadata_good_percent"),"No evidence is not good quality");
+        long start=1_000_000_000L;
+        for(int i=0;i<5;i++){
+            long time=start+i*33_333_333L;
+            quality.gyro(time,new float[]{0.01f,0,0});
+            quality.observe(time,4_000_000L,100,android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED,
+                    android.hardware.camera2.CaptureResult.LENS_STATE_STATIONARY);
+        }
+        long end=start+4*33_333_333L;
+        require(quality.snapshot(end).getDouble("metadata_good_percent")==100.0,"Known stable focus and motion are good metadata");
+        require(quality.snapshot(end+3_000_000_000L).isNull("metadata_good_percent"),"Stale measurements do not remain visible");
+        MachineQuality unknown=new MachineQuality();
+        for(int i=0;i<5;i++)unknown.observe(start+i*33_333_333L,4_000_000L,100,null,null);
+        require(unknown.snapshot(end).isNull("metadata_good_percent"),"Missing AF and gyro cannot certify sharp frames");
     }
 
     private void checkWalkIntentContract() throws Exception {

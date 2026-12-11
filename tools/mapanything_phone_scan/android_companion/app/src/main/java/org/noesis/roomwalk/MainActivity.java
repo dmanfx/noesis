@@ -42,6 +42,11 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
     private final TextState imuProgress=new TextState();
     private final ActionState imuStartButton=new ActionState(),imuStopButton=new ActionState();
     private Button focusButton;
+    private int machineBadWindows;
+    private long machineLastHapticMs;
+    private android.widget.ProgressBar machineQualityBar;
+    private TextView machinePreviewDetail;
+    private android.widget.CheckBox machineHaptics;
     private boolean imuActive,imuPreparing,focusBusy;
     private JSONObject imuTelemetry;
     private long imuPreparationDeadline,imuPreparationMinutes;
@@ -285,10 +290,10 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
     private boolean fullWalkAvailable(JSONObject c){return c!=null&&(c.optBoolean("supported8k")||CapturePreflight.qualifiesWalk(c,standardTestUseCase(c),calibrationCapture()));}
     private boolean calibrationCapture(){return "camera".equals(captureMode)||"imu".equals(captureMode);}
     private String cameraDescription(JSONObject c){
-        if(c.optBoolean("supported8k"))return "Rear camera "+c.optString("id")+" reports an 8K hardware recording path. Run the timing test to check actual recording.";
-        if(fullWalkAvailable(c))return "This camera passed a saved 8K/30 timing test with the same recording configuration. Record walk is ready. Phone video and raw motion are retained together.";
-        if(standardTestUseCase(c)>=0)return "The driver accepts this camera's standard 8K/30 configuration. Run the 10-second test, then upload the saved capture for video and timing checks. Full walks remain disabled for this newly found mode.";
-        return c.optString("reason","8K recording is unavailable for this camera.");
+        if(c.optBoolean("supported8k"))return "Rear camera "+c.optString("id")+" reports a "+CaptureProfile.label()+" hardware recording path. Run the timing test to check actual recording.";
+        if(fullWalkAvailable(c))return "This camera passed a saved "+CaptureProfile.label()+" timing test with the same recording configuration. Record walk is ready. Phone video and raw motion are retained together.";
+        if(standardTestUseCase(c)>=0)return "The driver accepts this camera's standard "+CaptureProfile.label()+" configuration. Run the 10-second test, then upload the saved capture for video and timing checks. Full walks remain disabled for this newly found mode.";
+        return c.optString("reason",CaptureProfile.label()+" recording is unavailable for this camera.");
     }
     private void updateButtons(){
         JSONObject c=selectedCamera();boolean homeReady=!active&&!imuActive&&!imuPreparing&&!busy&&captureDialog==null&&!pendingCaptureViewer;
@@ -362,6 +367,14 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
         TextView mode=text(WalkIntent.RECONSTRUCTION.equals(captureMode)?"RECONSTRUCTION":"path_refinement".equals(captureMode)?"PATH REFINEMENT":"camera".equals(captureMode)?"CAMERA CALIBRATION":"CAMERA + IMU CALIBRATION",13,Color.WHITE);mode.setGravity(Gravity.CENTER);rail.addView(mode);
         captureStatus=text("Opening camera…",13,Color.WHITE);captureStatus.setGravity(Gravity.CENTER);rail.addView(captureStatus);
         captureStats=text(calibrationCapture()?"Board + video + IMU":WalkIntent.requiresPair(captureMode)?"Paired room camera + video + IMU":"Video + IMU",11,Color.LTGRAY);captureStats.setGravity(Gravity.CENTER);rail.addView(captureStats);
+        if(CaptureProfile.MACHINE && !calibrationCapture()) {
+            machineBadWindows=0;machineLastHapticMs=0;
+            TextView profile=text("MACHINE · "+CaptureProfile.label()+"\nExperimental",11,Color.rgb(130,230,183));rail.addView(profile);
+            machineQualityBar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            machineQualityBar.setMax(100);rail.addView(machineQualityBar,new LinearLayout.LayoutParams(-1,dp(8)));
+            machinePreviewDetail=text("Waiting for live evidence",11,Color.LTGRAY);rail.addView(machinePreviewDetail);
+            machineHaptics=new android.widget.CheckBox(this);machineHaptics.setText("Haptic alerts");machineHaptics.setTextColor(Color.LTGRAY);machineHaptics.setChecked(false);rail.addView(machineHaptics);
+        }
         rail.addView(new View(this),new LinearLayout.LayoutParams(1,0,1));
         focusButton=viewerButton(hasFocusLock()?"Unlock focus":"Lock focus",Color.rgb(49,68,68),()->changeFocus());focusButton.setVisibility(calibrationCapture()?View.VISIBLE:View.GONE);rail.addView(focusButton);
         previewRetryButton=viewerButton("Restart preview",Color.rgb(49,68,68),()->restartPreview());rail.addView(previewRetryButton);
@@ -400,7 +413,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
     }
     private void openCurrentPreview(Dialog dialog,JSONObject c){
         previewController.open(c.optString("id"),previewSurface,new CameraPreview.Listener(){
-            public void onReady(){if(destroyed||captureDialog!=dialog||viewerClosing||viewerStarting)return;previewReady=true;captureStatus.setText(calibrationCapture()&&hasFocusLock()?"Lens + focus locked":"Ready");captureStats.setText(calibrationCapture()?"Keep the board visible. At fixed focus, nearer/farther objects may blur; the lens should not switch.":WalkIntent.requiresPair(captureMode)?selectedRoomCamera()==null?"Choose the paired room camera":"Phone + paired room camera + IMU":fullWalkAvailable(c)?"Phone video + IMU":standardTestUseCase(c)>=0?"Run a short test":"8K recording unavailable");updateButtons();}
+            public void onReady(){if(destroyed||captureDialog!=dialog||viewerClosing||viewerStarting)return;previewReady=true;captureStatus.setText(calibrationCapture()&&hasFocusLock()?"Lens + focus locked":"Ready");captureStats.setText(calibrationCapture()?"Keep the board visible. At fixed focus, nearer/farther objects may blur; the lens should not switch.":WalkIntent.requiresPair(captureMode)?selectedRoomCamera()==null?"Choose the paired room camera":"Phone + paired room camera + IMU":fullWalkAvailable(c)?"Phone video + IMU":standardTestUseCase(c)>=0?"Run a short test":CaptureProfile.label()+" recording unavailable");updateButtons();}
             public void onError(String message){if(destroyed||captureDialog!=dialog||viewerClosing||viewerStarting)return;previewReady=false;captureStatus.setText("Preview stopped");captureStats.setText(message+" Restart preview here; no app reload is needed.");updateButtons();}
         },calibrationCapture());
     }
@@ -434,7 +447,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
         if(dialog==null||captureDialog!=dialog)return;
         captureDialog=null;previewReady=false;viewerStarting=false;viewerClosing=false;
         dialog.dismiss();if(previewSurface!=null){previewSurface.release();previewSurface=null;}
-        preview=null;previewBox=null;captureGuide=null;captureGuidance=null;focusButton=null;focusBusy=false;testButton=null;recordButton=null;recordPrerequisite=null;captureChecksButton=null;previewRetryButton=null;stopButton=null;captureBackButton=null;captureStatus=null;captureStats=null;
+        machineQualityBar=null;machinePreviewDetail=null;machineHaptics=null;preview=null;previewBox=null;captureGuide=null;captureGuidance=null;focusButton=null;focusBusy=false;testButton=null;recordButton=null;recordPrerequisite=null;captureChecksButton=null;previewRetryButton=null;stopButton=null;captureBackButton=null;captureStatus=null;captureStats=null;
         if(!destroyed){setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);updateButtons();}
     }
     @Override public void onConfigurationChanged(Configuration configuration){
@@ -447,16 +460,16 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
         busy=true;status.setText("Checking native cameras and encoders…");updateButtons();
         worker.execute(()->{try{
             JSONObject report=engine.probe();
-            ui.post(()->{if(!destroyed)status.setText("Checking exact 8K sessions with the camera driver…");});
+            ui.post(()->{if(!destroyed)status.setText("Checking exact "+CaptureProfile.label()+" sessions with the camera driver…");});
             JSONObject sessionQueries=SessionProbe.run(this,report);report.put("session_queries",sessionQueries);
             if(sessionQueries.optInt("query_count")>0)report.put("advertised_capabilities_only",false);
             File dir=new File(captureRoot(),"phone-check-"+System.currentTimeMillis());dir.mkdirs();File f=new File(dir,"capabilities.json");BundleTools.writeJson(f,report);
             ui.post(()->{if(destroyed)return;capabilityReport=report;cameras=report.optJSONArray("cameras");if(cameras==null)cameras=new JSONArray();
                 ArrayList<String> labels=new ArrayList<>();int select=0;boolean found=false;
-                for(int i=0;i<cameras.length();i++){JSONObject c=cameras.optJSONObject(i);boolean testReady=standardTestUseCase(c)>=0;labels.add(c.optString("label","Camera "+c.optString("id"))+ (fullWalkAvailable(c)?" — 8K ready":testReady?" — 8K test ready":" — mode needs diagnosis"));if(!found&&(fullWalkAvailable(c)||testReady)){select=i;found=true;}}
+                for(int i=0;i<cameras.length();i++){JSONObject c=cameras.optJSONObject(i);boolean testReady=standardTestUseCase(c)>=0;labels.add(c.optString("label","Camera "+c.optString("id"))+ (fullWalkAvailable(c)?" — "+CaptureProfile.label()+" ready":testReady?" — "+CaptureProfile.label()+" test ready":" — mode needs diagnosis"));if(!found&&(fullWalkAvailable(c)||testReady)){select=i;found=true;}}
                 camera.setSize(labels.size());if(!labels.isEmpty())camera.setSelection(select);
                 phoneReport=f;artifact=f;captureDir=dir;saved.setText("Latest phone report selected. Upload it for camera-mode diagnosis. Recordings remain in Saved captures.");
-                status.setText(fullWalkAvailable(selectedCamera())?"Phone check complete — ready to record":found?"Phone check complete — run the short test":"8K camera-mode check complete");
+                status.setText(fullWalkAvailable(selectedCamera())?"Phone check complete — ready to record":found?"Phone check complete — run the short test":CaptureProfile.label()+" camera-mode check complete");
                 JSONObject selected=selectedCamera();detail.setText(selected==null?report.optString("error","No camera entries returned."):cameraDescription(selected));
                 busy=false;fitPreview();updateButtons();checkConnection();
             });
@@ -466,6 +479,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
     private void startCapture(boolean shortTest){
         JSONObject c=selectedCamera();
         if(c==null||preview==null||!preview.isAvailable()||!previewReady||active||busy||viewerStarting||viewerClosing)return;
+        if(CaptureProfile.MACHINE && calibrationCapture()){captureStats.setText("Use the legacy APK for calibration. This experimental profile is not qualified.");return;}
         if(WalkIntent.requiresPair(captureMode)){
             JSONObject room=selectedRoomCamera();
             if(room==null){captureStats.setText("Choose the paired room camera before recording path refinement");return;}
@@ -547,11 +561,59 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
             status.setText("Recording "+captureMode+" • "+seconds+"s");
             detail.setText("Frames: "+details.optLong("encoded_frames")+"   Accel: "+details.optLong("accel_samples")+"   Gyro: "+details.optLong("gyro_samples")+". Keep RoomWalk open and preserve the guided route.");
             if(captureStatus!=null){captureStatus.setText(String.format(Locale.US,"● REC\n%02d:%02d",seconds/60,seconds%60));captureStats.setText("Phone + "+pairedRoomLabel+" + IMU\n"+details.optLong("encoded_frames")+" frames");}
+            if(CaptureProfile.MACHINE && !calibrationCapture()) updateMachineGuidance(details.optJSONObject("machine_quality"));
             updateCaptureGuide(seconds);
         }
         else if("stopping".equals(state)||"finalizing".equals(state)){viewerClosing=captureDialog!=null;status.setText("Saving video and timing evidence…");if(captureStatus!=null)captureStatus.setText("Saving…");updateButtons();}
         else{status.setText(state);if(details.has("message"))detail.setText(details.optString("message"));if(captureStatus!=null)captureStatus.setText("Starting…");}
     }
+    private void updateMachineGuidance(JSONObject q) {
+        if(q==null||captureStats==null||machineQualityBar==null||machinePreviewDetail==null)return;
+        double good=q.optDouble("metadata_good_percent",Double.NaN);
+        long exposure=q.optLong("exposure_ns",0);
+        double fps=q.optDouble("estimated_usable_camera_fps",Double.NaN);
+        String advice=q.optString("advice","Collecting evidence");
+        boolean unknown=!Double.isFinite(good);
+        String shutter=exposure>0?String.format(Locale.US,"1/%.0f",1e9/exposure):"—";
+        captureStats.setText(String.format(Locale.US,"%s\n%s\nShutter %s  ISO %d\n%s\n%s",
+                CaptureProfile.label(), unknown?"Quality estimating…":String.format(Locale.US,"%.0f%% metadata good",good),
+                shutter,q.optInt("iso"),Double.isFinite(fps)?String.format(Locale.US,"%.1f estimated usable FPS",fps):"Usable FPS unknown",
+                q.optBoolean("shutter_priority_supported")?"Shutter priority requested":"Auto exposure (guidance only)"));
+        machineQualityBar.setIndeterminate(unknown);if(!unknown)machineQualityBar.setProgress((int)Math.round(good));
+        // This is a small preview sample, not an encoded-frame measurement. It
+        // cannot certify image sharpness or exact frame association.
+        android.graphics.Bitmap bitmap=null;
+        String imageDetail="Preview unavailable";
+        boolean dark=false;
+        try {
+            if(preview!=null&&preview.isAvailable()){
+                bitmap=preview.getBitmap(160,90);
+                if(bitmap!=null){
+                    int[] pixels=new int[160*90];bitmap.getPixels(pixels,0,160,0,0,160,90);
+                    double sum=0,detail=0;int count=0;
+                    for(int y=1;y<89;y++)for(int x=1;x<159;x++){
+                        int i=y*160+x;double v=previewLuma(pixels[i]);sum+=v;
+                        double lap=4*v-previewLuma(pixels[i-1])-previewLuma(pixels[i+1])-previewLuma(pixels[i-160])-previewLuma(pixels[i+160]);
+                        detail+=lap*lap;count++;
+                    }
+                    dark=sum/count<45;
+                    imageDetail=String.format(Locale.US,"Preview detail %.0f • light %.0f%%",detail/count,100*sum/count/255);
+                }
+            }
+        } catch(RuntimeException ignored) { /* optional guidance must never stop a take */ }
+        finally {if(bitmap!=null)bitmap.recycle();}
+        if(dark&&!"Slow down / turn gently".equals(advice))advice="More light recommended";
+        machinePreviewDetail.setText(imageDetail+"\n"+advice);
+        boolean bad=(!unknown&&good<75)||dark||"Slow down / turn gently".equals(advice)||"Hold briefly for focus".equals(advice);
+        machinePreviewDetail.setTextColor(bad?Color.rgb(255,200,112):unknown?Color.LTGRAY:Color.rgb(130,230,183));
+        machineBadWindows=bad?machineBadWindows+1:0;
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(machineHaptics!=null&&machineHaptics.isChecked()&&machineBadWindows>=2&&now-machineLastHapticMs>=3000){
+            machinePreviewDetail.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            machineLastHapticMs=now;
+        }
+    }
+    private static double previewLuma(int rgb){return 0.299*((rgb>>>16)&255)+0.587*((rgb>>>8)&255)+0.114*(rgb&255);}
     private void updateCaptureGuide(long seconds){
         if(pendingShortTest){if(captureGuide!=null)captureGuide.setText("10-second timing test · Keep the phone steady. This checks recording and timestamps; it is not a board calibration or walk-accuracy result.");return;}
         String targetScanId=walkIntent==null||walkIntent.isNull("target_scan_id")?null:walkIntent.optString("target_scan_id",null);
@@ -578,7 +640,7 @@ public final class MainActivity extends Activity implements CaptureEngine.Listen
                 case "locked_lens_metadata_missing":explanation="The phone did not return timing metadata for the locked lens.";break;
                 case "camera_stream_stalled_for_5_seconds":explanation="The camera stopped delivering frames for five seconds.";break;
                 case "encoder_stream_stalled_for_5_seconds":explanation="The video encoder stopped delivering frames for five seconds.";break;
-                case "start_failed":explanation="The phone could not start this lens at the requested 8K setting. No alternate lens or resolution was used.";break;
+                case "start_failed":explanation="The phone could not start this lens at the requested "+CaptureProfile.label()+" setting. No alternate lens or resolution was used.";break;
                 default:explanation="Stop reason: "+reason+".";
             }
             String targetScanId=walkIntent==null||walkIntent.isNull("target_scan_id")?null:walkIntent.optString("target_scan_id",null);

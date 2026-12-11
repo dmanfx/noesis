@@ -66,9 +66,9 @@ public final class CaptureEngine implements AutoCloseable {
         void onStopped(JSONObject result);
     }
 
-    public static final int WIDTH = 7680;
-    public static final int HEIGHT = 4320;
-    public static final int FPS = 30;
+    public static final int WIDTH = CaptureProfile.WIDTH;
+    public static final int HEIGHT = CaptureProfile.HEIGHT;
+    public static final int FPS = CaptureProfile.FPS;
     public static final int SENSOR_RATE_HZ = 200;
     public static final long MAX_DURATION_MS = 10 * 60 * 1000L;
     public static final long SHORT_TEST_DURATION_MS = 10_000;
@@ -77,7 +77,7 @@ public final class CaptureEngine implements AutoCloseable {
     private static final int MAX_FRAMES = 20000;
     private static final int MAX_SENSOR_SAMPLES = 160000;
     private static final int METADATA_QUEUE_CAPACITY = 8192;
-    private static final int REQUESTED_BITRATE = 128_000_000;
+    private static final int REQUESTED_BITRATE = CaptureProfile.BITRATE;
     private static final long SENSOR_START_TIMEOUT_MS = 5000;
     private static final long SENSOR_STALL_TIMEOUT_NS = TimeUnit.SECONDS.toNanos(2);
     private static final int PROBE_MAX_CAMERAS = 16;
@@ -248,13 +248,13 @@ public final class CaptureEngine implements AutoCloseable {
         JSONArray reasons = new JSONArray();
         if (Build.VERSION.SDK_INT < 33) reasons.put("Android 13/API 33 is required to set the camera output timestamp base explicitly");
         if (facing == null || facing != CameraCharacteristics.LENS_FACING_BACK) reasons.put("Only a rear camera is supported");
-        if (!sizeAvailable) reasons.put("The companion's standard Camera2 video path does not advertise 7680x4320"
+        if (!sizeAvailable) reasons.put("The companion's standard Camera2 video path does not advertise "+WIDTH+"x"+HEIGHT
                 + (maximumVideoSize == null ? "; no MediaCodec output sizes are listed" : "; largest listed output is " + maximumVideoSize)
                 + ". Stock-camera and other sensor modes are checked separately in the diagnostic report");
-        if (sizeAvailable && (minDurationNs <= 0 || minDurationNs > 33_333_334L)) reasons.put("Camera2 does not advertise an 8K frame duration supporting 30 FPS");
-        if (!fixedFps) reasons.put("Camera2 does not advertise a fixed 30 FPS AE range");
+        if (sizeAvailable && (minDurationNs <= 0 || minDurationNs > (1_000_000_000L + FPS - 1) / FPS)) reasons.put("Camera2 does not advertise a frame duration supporting "+CaptureProfile.label());
+        if (!fixedFps) reasons.put("Camera2 does not advertise a fixed "+FPS+" FPS AE range");
         if (source == null || source != CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) reasons.put("Camera sensor clock is not REALTIME");
-        if (encoder == null) reasons.put("No hardware surface encoder advertises 7680x4320 at 30 FPS");
+        if (encoder == null) reasons.put("No hardware surface encoder advertises "+CaptureProfile.label());
         if (preview == null) reasons.put("Camera2 does not advertise a preview size within 1920x1080");
         if (selectAccelerometer() == null || selectGyroscope() == null) reasons.put("Accelerometer and gyroscope are both required");
         boolean directTestEligible = Build.VERSION.SDK_INT >= 35 && !sizeAvailable
@@ -262,9 +262,9 @@ public final class CaptureEngine implements AutoCloseable {
                 && fixedFps && source != null && source == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
                 && encoder != null && preview != null && selectAccelerometer() != null && selectGyroscope() != null;
         JSONObject json = object("id", id, "label", facingLabel(facing) + " camera " + id,
-                "supported8k", reasons.length() == 0,
+                "supported8k", reasons.length() == 0, "capture_profile", CaptureProfile.ID,
                 "direct_session_test_eligible", directTestEligible,
-                "reason", reasons.length() == 0 ? "Advertised 8K/30 support; a real capture session must still be tested" : reasons.join("; ").replace("\"", ""),
+                "reason", reasons.length() == 0 ? "Advertised "+CaptureProfile.label()+" support; a real capture session must still be tested" : reasons.join("; ").replace("\"", ""),
                 "reasons", reasons, "lens_facing", facing, "timestamp_source", timestampSource(source),
                 "default_8k_size_available", sizeAvailable,
                 "maximum_default_video_size", sizeJson(maximumVideoSize),
@@ -541,6 +541,7 @@ public final class CaptureEngine implements AutoCloseable {
 
     private void prepare(Session session, String cameraId) throws Exception {
         if (Build.VERSION.SDK_INT < 33) throw new IOException("Recording requires Android 13/API 33 or newer");
+        if(CaptureProfile.MACHINE && session.useCalibrationFocus) throw new IOException("Use the legacy APK for calibration; experimental profile is not qualified");
         session.candidate = candidate(cameraId, session.useCalibrationFocus);
         session.focus = session.useCalibrationFocus ? FocusSettings.read(context,cameraId) : null;
         if (session.useCalibrationFocus) FocusSettings.validate(session.candidate.characteristics,cameraId,session.focus);
@@ -563,6 +564,7 @@ public final class CaptureEngine implements AutoCloseable {
         put(session.capabilityReport, "advertised_capabilities_only", false);
         session.sessionSupport = object("schema", "noesis.phone_capture.android_recording_session.v1",
                 "camera_id", cameraId, "width", WIDTH, "height", HEIGHT, "fps", FPS,
+                "capture_profile", CaptureProfile.ID,
                 "short_test", session.shortTest, "max_duration_ms", session.maxDurationMs,
                 "static_8k_advertised", session.candidate.supported,
                 "query_required", !session.candidate.supported, "query_called", false,
@@ -623,6 +625,7 @@ public final class CaptureEngine implements AutoCloseable {
                 if (!session.acceptRecords) return;
                 int type = event.sensor.getType();
                 boolean accel = type == session.accelerometer.getType();
+                if(!accel && CaptureProfile.MACHINE) session.machineQuality.gyro(event.timestamp,event.values);
                 offer(session, new ImuRecord(accel, event.timestamp, event.values.clone(),
                         event.accuracy, SystemClock.elapsedRealtimeNanos()));
             }
@@ -690,6 +693,10 @@ public final class CaptureEngine implements AutoCloseable {
         put(session.sessionSupport, "preview_height", session.candidate.json.optInt("preview_height"));
         SessionProbe.applyRequestSettings(request, session.candidate.characteristics, session.sessionSupport);
         FocusSettings.apply(request,session.candidate.characteristics,session.candidate.id,session.focus);
+        if(CaptureProfile.MACHINE && !session.useCalibrationFocus) {
+            session.machineQuality.initial(request, session.candidate.characteristics);
+            session.machineRequest = request;
+        }
         put(session.sessionSupport,"focus_control",FocusSettings.metadata(session.focus));
         request.addTarget(session.encoderSurface);
         request.addTarget(session.preview);
@@ -736,6 +743,8 @@ public final class CaptureEngine implements AutoCloseable {
                 catch(IOException missing){fail(session,"locked_lens_metadata_missing",missing);return;}
                 offer(session, record);
                 session.captureCallbacks.incrementAndGet();
+                if(CaptureProfile.MACHINE && !session.useCalibrationFocus)
+                    session.machineQuality.observe(record.sensorTimestampNs,record.exposureTimeNs,record.sensitivity,record.afState,record.lensState);
                 session.lastCameraReceivedNs=record.receivedNs;
                 if(session.focus!=null) {
                     if(FocusSettings.matches(session.focus,result))session.focusConfirmedFrames++;
@@ -800,7 +809,17 @@ public final class CaptureEngine implements AutoCloseable {
                     fail(session, "imu_stream_stalled_for_2_seconds", null); return;
                 }
             }
+            if(CaptureProfile.MACHINE && session.machineRequest!=null && session.capture!=null && !session.stopping) {
+                try {
+                    if(session.machineQuality.adapt(session.machineRequest,now)) {
+                        session.repeatingRequest=session.machineRequest.build();
+                        session.repeatingSequence=session.capture.setRepeatingRequest(session.repeatingRequest,captureCallback(session),control);
+                    }
+                } catch(Exception failure) { fail(session,"machine_capture_request_failed",failure); return; }
+            }
             state("recording", object("session_dir", session.dir.getAbsolutePath(),
+                    "capture_profile", CaptureProfile.ID,
+                    "machine_quality", CaptureProfile.MACHINE ? session.machineQuality.snapshot(now) : JSONObject.NULL,
                     "elapsed_seconds", elapsedMs / 1000.0,
                     "encoded_frames", session.encodedFrameCount.get(),
                     "accel_samples", session.accelStats.count,
@@ -1058,6 +1077,7 @@ public final class CaptureEngine implements AutoCloseable {
         JSONObject camera = object("id", session.candidate == null ? JSONObject.NULL : FocusSettings.outputCameraId(session.candidate.id,session.focus),
                 "logical_camera_id",session.candidate==null?JSONObject.NULL:session.candidate.id,
                 "width", WIDTH, "height", HEIGHT, "fps", FPS, "fps_is_requested_target", true,
+                "capture_profile", CaptureProfile.ID,
                 "timestamp_source", session.candidate == null ? "UNKNOWN" : session.candidate.json.optString("timestamp_source"),
                 "timestamp_base", "SENSOR", "timestamp_base_configured", session.timestampBaseConfigured,
                 "readout_timestamp_enabled", false, "readout_timestamp_explicitly_disabled", Build.VERSION.SDK_INT >= 34 && session.timestampBaseConfigured,
@@ -1305,7 +1325,7 @@ public final class CaptureEngine implements AutoCloseable {
     private static final class FrameRecord implements Record {
         final long frameNumber;
         final Long sensorTimestampNs, exposureTimeNs, frameDurationNs, rollingShutterSkewNs;
-        final Integer sensitivity, oisMode, eisMode, afState, aeState, rotateAndCrop, distortionCorrection, sensorPixelMode;
+        final Integer sensitivity, oisMode, eisMode, afState, afMode, lensState, aeState, rotateAndCrop, distortionCorrection, sensorPixelMode;
         final Float focusDistance, focalLength, zoomRatio;
         final float[] intrinsics, distortion;
         final Rect crop;
@@ -1330,6 +1350,8 @@ public final class CaptureEngine implements AutoCloseable {
             oisMode = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE);
             eisMode = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE);
             afState = result.get(CaptureResult.CONTROL_AF_STATE);
+            afMode = result.get(CaptureResult.CONTROL_AF_MODE);
+            lensState = result.get(CaptureResult.LENS_STATE);
             aeState = result.get(CaptureResult.CONTROL_AE_STATE);
             focusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE);
             focalLength = result.get(CaptureResult.LENS_FOCAL_LENGTH);
@@ -1353,7 +1375,7 @@ public final class CaptureEngine implements AutoCloseable {
                     "frame_duration_ns", frameDurationNs, "rolling_shutter_skew_ns", rollingShutterSkewNs,
                     "sensor_sensitivity_iso", sensitivity, "lens_focus_distance_diopters", focusDistance,
                     "lens_focal_length_mm", focalLength, "crop_region", rect(crop), "zoom_ratio", zoomRatio,
-                    "ois_mode", oisMode, "eis_mode", eisMode, "af_state", afState, "ae_state", aeState,
+                    "ois_mode", oisMode, "eis_mode", eisMode, "af_state", afState, "af_mode", afMode, "lens_state", lensState, "ae_state", aeState,
                     "rotate_and_crop_mode", rotateAndCrop, "distortion_correction_mode", distortionCorrection,
                     "sensor_pixel_mode", sensorPixelMode,
                     "result_camera_id", resultCameraId,
@@ -1481,6 +1503,8 @@ public final class CaptureEngine implements AutoCloseable {
         CameraCaptureSession capture;
         SessionConfiguration configuration;
         CaptureRequest repeatingRequest;
+        CaptureRequest.Builder machineRequest;
+        final MachineQuality machineQuality = new MachineQuality();
         JSONObject capabilityReport, sessionSupport;
         MediaCodec codec;
         MediaMuxer muxer;

@@ -38,7 +38,8 @@ public final class CapturePreflight {
         return new JSONObject().put("capture_id", captureId)
                 .put("encoder_use_case", session.getLong("encoder_use_case"))
                 .put("preview_use_case", session.getLong("preview_use_case"))
-                .put("focus_control",result.getJSONObject("camera").opt("focus_control"));
+                .put("focus_control",result.getJSONObject("camera").opt("focus_control"))
+                .put("capture_profile",result.getJSONObject("camera").optString("capture_profile","legacy-8k30"));
     }
 
     public static boolean qualifiesWalk(JSONObject candidate, long encoderUseCase) {
@@ -50,7 +51,7 @@ public final class CapturePreflight {
         JSONObject recorded = !requireFocusBinding && candidate.has("automatic_recorded_preflight")
                 ? candidate.optJSONObject("automatic_recorded_preflight") : candidate.optJSONObject("recorded_preflight");
         JSONObject expectedFocus = requireFocusBinding ? candidate.optJSONObject("focus_control") : null;
-        return recorded != null && FocusSettings.sameConfiguration(expectedFocus,recorded.optJSONObject("focus_control")) && !recorded.optString("capture_id").isEmpty()
+        return recorded != null && CaptureProfile.ID.equals(recorded.optString("capture_profile","legacy-8k30")) && FocusSettings.sameConfiguration(expectedFocus,recorded.optJSONObject("focus_control")) && !recorded.optString("capture_id").isEmpty()
                 && (encoderUseCase == 0 || encoderUseCase == 3)
                 && recorded.optLong("encoder_use_case", -1) == encoderUseCase
                 && recorded.optLong("preview_use_case", -1) == candidate.optLong("standard_preview_use_case", -2);
@@ -75,7 +76,8 @@ public final class CapturePreflight {
                 || !buildFingerprint.equals(device.optString("build_fingerprint"))
                 || !bounds.optBoolean("short_test") || bounds.optLong("max_duration_ms") != 10_000
                 || !"short_test_duration_limit_10_seconds".equals(result.optString("stop_reason"))) return false;
-        if (!candidate.optBoolean("direct_session_test_eligible")
+        if (!CaptureProfile.ID.equals(camera.optString("capture_profile","legacy-8k30"))
+                || !candidate.optBoolean("direct_session_test_eligible")
                 || !camera.optString("id").equals(requireFocusBinding ? FocusSettings.outputCameraId(candidate.optString("id"),candidate.optJSONObject("focus_control")) : candidate.optString("id"))
                 || !camera.optString("logical_camera_id",camera.optString("id")).equals(candidate.optString("id"))
                 || camera.optInt("width") != CaptureEngine.WIDTH || camera.optInt("height") != CaptureEngine.HEIGHT
